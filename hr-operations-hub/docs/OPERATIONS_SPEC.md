@@ -1,6 +1,6 @@
 # HR Operations Hub — Consolidated Product & Implementation Specification
 
-**Version:** 1.4 (Appendix A.2 and A.3 approved by the HR owner on 04.11.2026, D33) · **Date:** 04.11.2026 · **Base:** `main` @ `107ce78`
+**Version:** 1.6 (M2 finalisation: schedule-change reach, unplaceable periods, D38–D40, 12.11.2026; v1.5: M2 schedule-version and drift decisions D34–D37, 12.11.2026; Appendix A.2 and A.3 approved by the HR owner on 04.11.2026 in v1.4, D33) · **Date:** 12.11.2026 · **Base:** `main` @ `107ce78`
 **Status:** Specification only. No application code changes until this document is approved. Appendix A.2 and A.3 were approved for implementation by the HR owner on 04.11.2026 (D33); implementation follows the milestone sequence in section 12, one reviewed PR at a time.
 
 This document consolidates the Phase 1 redesign proposal and the decisions taken on it. Where it conflicts with `PRODUCT_BRIEF.md`, `PROCESS_MODEL.md` or `DATA_AND_PRIVACY.md`, this document wins. Those documents are updated in the final implementation PR. The privacy boundaries in `DATA_AND_PRIVACY.md` remain in force and are extended in section 10.
@@ -44,6 +44,13 @@ This document consolidates the Phase 1 redesign proposal and the decisions taken
 | D31 | **Skipped essential tasks:** `resolvedAt` is set for `done` and `skipped`, but a skipped essential task is not a completed one. `completed` and `completed-late` require every essential task to be `done`. With any essential task skipped or otherwise not done, the occurrence can only be closed explicitly as `missed` with a note. Skipping important or optional tasks follows the existing rules. | User confirmation, 04.11.2026 |
 | D32 | HR Reporting task 2 has **no fallback**. The earlier reduced-scope fallback ("validate aggregate totals only") is removed. `independence: { of: ["1", "5"], selfCheckFallback: false }` stays: the validator must be independent of both the HRIS data extractor (task 1) and the report pack preparer (task 5). If no independent qualified HR person is available, task 2 stays open; the occurrence cannot close as `completed` or `completed-late` and may only be closed explicitly as `missed` with a note. The documented self-check exception for payroll task 7 (A.2) is unaffected. | User confirmation, 04.11.2026 |
 | D33 | **Final HR approval.** The HR owner explicitly approved Appendix A.2 (Monthly Payroll Input Coordination) and Appendix A.3 (Monthly HR Reporting) as written in specification **v1.4**, including decisions D13–D32, on **04.11.2026**. Both playbooks are approved for implementation in M5 exactly as specified; any later change to their content needs a new HR decision and a playbook version increment. The approval does not verify the Austrian public-holiday seed, which stays `verified: false` until it is checked against RIS (Appendix C #2). | HR owner approval, 04.11.2026 |
+| D34 | **Schedule effective date (6.6).** A schedule version takes over a period only when **both** the anchor the period has under the preceding versions **and** the new rule's anchor are on or after `effectiveFrom`. A newly calculated anchor after `effectiveFrom` alone never pulls an earlier period into the new rule, and a new rule never moves a period to before its `effectiveFrom`. Stored and recalculated anchors follow the same rule, so a later calendar change never applies a schedule change to a period the schedule change left alone. | M2 audit, user decision 12.11.2026 |
+| D35 | **Kept drift suggestions (6.7a).** *Keep* is remembered: later **calendar** recalculations that give the same kept candidate do not suggest it again, and each such suppression is logged (`drift-suppressed`). A **schedule change** that reaches the occurrence is a new, deliberate decision: it releases the Keep (`drift-keep-released`) and its candidate is always evaluated and suggested afresh. *Apply* also ends the Keep. | M2 audit, user decision 12.11.2026 |
+| D36 | **Drift domain fields and events (4.2).** `Occurrence.scheduleDrift` holds a pending schedule suggestion alongside `calendarDrift`; at most one of the two is set. The drift lifecycle is logged with `drift-suggested`, `drift-suggestion-cleared`, `drift-kept`, `drift-suppressed` and `drift-keep-released`, in addition to `calendar-drift-applied` and `moved`. | M2 implementation, user decision 12.11.2026 |
+| D37 | **T19 (6.2b).** The configured hours 07:00–12:00 and 13:00–15:30 give **300** working minutes (Monday 07:00–12:00); the earlier explanation "240" assumed 08:00. Both readings are tested separately. | User decision, 06.11.2026 |
+| D38 | **When a schedule change reaches an occurrence (6.6, 6.7a).** A schedule change *reaches* an occurrence, releases an active Keep (`drift-keep-released`, `reason: "schedule-changed"`) and reconciles its suggestion when (a) the new version **takes over** the period under D34 (both the anchor under the preceding versions and the new rule's anchor are on or after `effectiveFrom`), even if the new candidate is exactly the kept date; or (b) the change **replaces the version that governed the period** (a version with the same or a later `effectiveFrom`), even if the new version does not take over the period itself. A Keep applies to the schedule context it was made against; once that version is gone, the Keep no longer holds. A stored date on or after `effectiveFrom` alone is not enough. When neither applies, the occurrence and its Keep are left as they are and nothing is logged. Calendar recalculations never release a Keep. | M2 review, product-owner decision 12.11.2026 |
+| D39 | **Periods the rule cannot place (6.2, 6.4, 6.6, 6.7).** A period that the applicable rule cannot place (e.g. `nthWorkingDay(n)` with too few working days, or a period a schedule change took off the interval) is flagged and not generated (6.2), and never projected. A **stored** occurrence for such a period is not invalidated: it is never deleted, moved, skipped or closed automatically, and it keeps its anchor until the rule can place the period again. A not-started one is not regenerated by a schedule change. A calendar change recalculates its task due dates from the kept anchor, as for a manually moved anchor. A started one has its pending suggestion cleared (`no-valid-candidate`). No history event is added to a not-started one, so it stays not started. Each engine step reports every open stored occurrence of an active operation in this situation, with its id, also outside the generation horizon (6.4). Once the rule can place the period again, normal regeneration and reconciliation resume. The user resolves it with *Move* or *Skip*. No new state, field or history event is added. | M2 review, product-owner decision 12.11.2026 |
+| D40 | **Reach is decided by D34 alone (6.6).** Whether a schedule change reaches an occurrence is decided on the period's anchors under the current calendar (D34, D38), never on the stored date alone. A started occurrence whose stored anchor is before `effectiveFrom`, but whose period the new version takes over, is reached: for example, a calendar change has since moved the rule date to on or after `effectiveFrom`, and a suggestion for it is pending or kept. Its suggestion is replaced with the new candidate, so *Apply* never moves to a date that no rule gives any more. This applies D34's "stored and recalculated anchors follow the same rule". It replaces the earlier stored-date filter. | M2 finalisation, engineering decision under D34, 12.11.2026 |
 
 ---
 
@@ -232,7 +239,9 @@ interface Occurrence {
   anchorKind: "event-start" | "deadline";
   anchorAt: ISODateTime;
   originalAnchorAt?: ISODateTime;  // set when moved manually
-  calendarDrift?: ISODateTime;     // rule now yields a different date (see 6.7)
+  calendarDrift?: ISODateTime;     // pending suggestion after a work-calendar change (6.7)
+  scheduleDrift?: ISODateTime;     // pending suggestion after a schedule change (6.6). At most one of
+                                   // calendarDrift and scheduleDrift is set; closed occurrences have neither (D36)
   status: "scheduled" | "active" | "completed" | "completed-late" | "missed" | "skipped" | "cancelled";
   playbookId: string;
   playbookVersion: number;
@@ -282,10 +291,29 @@ interface HistoryEvent {
   kind:
     | "generated" | "activated" | "task-completed" | "task-reopened" | "hold-set" | "hold-released"
     | "fallback-used" | "task-reassigned" | "coverage-added" | "coverage-removed"
-    | "moved" | "skipped" | "closed" | "recovery-decision" | "calendar-drift-applied" | "migrated";
+    | "moved" | "skipped" | "closed" | "recovery-decision" | "calendar-drift-applied" | "migrated"
+    | "drift-suggested" | "drift-suggestion-cleared" | "drift-kept"     // drift lifecycle (6.6, 6.7, D36)
+    | "drift-suppressed" | "drift-keep-released";                      // kept suggestions (6.7a, D35)
   taskId?: string;
   detail: Record<string, string | number | boolean>; // structured, rendered via the message catalogue
 }
+```
+
+**Drift and schedule events (implemented in M2).** `source` is `"schedule"` or `"calendar"`; all dates are UTC instants.
+
+| Kind | When | `detail` |
+|---|---|---|
+| `generated` | Occurrence created, or a not-started occurrence regenerated (4.3) | `playbookId`, `playbookVersion`; on regeneration also `reason`: `schedule-changed`, `calendar-changed` or `ownership-changed` |
+| `activated` | Lead time started (6.4); exactly once per occurrence | `activeFrom` |
+| `drift-suggested` | A started occurrence gets a pending suggestion | `source`, `anchorAt` (current), `suggested` |
+| `drift-suggestion-cleared` | A pending suggestion is withdrawn | `source`, `suggested`, `anchorAt`, `reason`: `superseded`, `no-longer-different`, `no-valid-candidate` or `kept-earlier` |
+| `drift-kept` | *Keep* decision: the suggestion is cleared, anchor and due dates stay | `source`, `suggested`, `anchorAt` |
+| `drift-suppressed` | A calendar recalculation gives a candidate that an active Keep covers; it is not suggested | `source` (`calendar`), `suggested`, `anchorAt`, `keptAt`, `keptSource` |
+| `drift-keep-released` | A schedule change reaches the period of an occurrence with an active Keep: the new version takes over the period, or the change replaces the version that governed it (D38, D40). Never logged by a calendar change | `source` and `suggested` of the Keep, `keptAt`, `reason` (`schedule-changed`) |
+| `calendar-drift-applied` | *Apply* on a calendar suggestion | `from`, `to` |
+| `moved` | Manual move (6.5), or *Apply* on a schedule suggestion | `from`, `to`; `reason: "schedule-changed"` for Apply; `nonWorkingDayConfirmed: true` for a confirmed move onto a non-working day |
+
+```ts
 
 type ISOWeekday = 1 | 2 | 3 | 4 | 5 | 6 | 7;      // 1 = Monday
 
@@ -566,7 +594,7 @@ Working-hour tests (6.1a, separate test file):
 | # | From → to | Working hours | Expected working minutes |
 |---|---|---|---|
 | T18 | Fri 18.12.2026 16:00 → Mon 21.12.2026 12:00 | 08:00–12:00, 13:00–17:00 Mon–Fri | 60 + 240 = **300** |
-| T19 | same | 07:00–12:00, 13:00–15:30 Mon–Fri | 0 + 240 = **240**, because Friday 16:00 is outside hours; Monday contributes 08:00–12:00 |
+| T19 | same | 07:00–12:00, 13:00–15:30 Mon–Fri | 0 + 300 = **300**, because Friday 16:00 is outside hours; Monday contributes 07:00–12:00 (D37; the reading with Monday 08:00–12:00 gives 240 and is tested separately) |
 | T20 | Wed 23.12.2026 09:00 → Mon 28.12.2026 12:00, closure 24.12. and statutory holiday 25.12. | 08:00–12:00, 13:00–17:00 Mon–Fri | 420 + 240 = **660** |
 | T21 | any change to working hours | — | anchors and task due dates in T1–T17 are unchanged |
 
@@ -586,6 +614,7 @@ Deadline playbooks use working-day offsets. Event playbooks use minute or hour o
 - **Projection:** beyond the horizon, Calendar shows *projected* occurrences computed on the fly. They are not stored, have no tasks and are drawn hatched.
 - **Activation:** an occurrence is `scheduled` until `anchor − leadTime` or the first task due date, whichever is earlier. Then it becomes `active` (history: `activated`).
 - **Start/end dates and pause:** no occurrences are generated before `startDate`, after `endDate`, or while the operation is `paused`. Pausing does not delete generated occurrences. They remain and can be skipped.
+- **Issues:** each engine step reports the periods in the horizon that the rule cannot place (6.2). For an active operation, it also reports every open stored occurrence whose period the rule can no longer place (rule issue or off the interval), with the occurrence id, also outside the horizon (D39). Nothing is generated or projected for such a period, and the stored occurrence is left as it is.
 
 ### 6.5 Moving, skipping, closing
 
@@ -602,20 +631,66 @@ Deadline playbooks use working-day offsets. Event playbooks use minute or hour o
 
 ### 6.6 Changing a schedule
 
-A schedule change (rule, time, interval, weekend shift) creates a `ScheduleVersion { effectiveFrom: ISODate, rule, time, ... }`.
+A schedule change (rule, time, interval, weekend shift, anchor period offset) creates a `ScheduleVersion { effectiveFrom, frequency, interval, rule, anchorPeriodOffset, time, weekendShift }`. `Schedule.versions` lists them in `effectiveFrom` order and the top-level schedule fields always equal the newest version. A change with the same or an earlier `effectiveFrom` than an existing version replaces it.
 
-- Occurrences with an anchor before `effectiveFrom`: untouched.
-- Generated, **not started** occurrences with an anchor on or after `effectiveFrom`: regenerated with the new rule.
-- **Started** occurrences on or after `effectiveFrom`: kept. They show "Schedule changed: new rule gives DD.MM.YYYY" with an *Apply new date* action, which moves the occurrence and is logged.
+**Which version applies to a period (D34).** Versions are applied oldest first. A newer version takes over a period only when **both** of these are on or after its `effectiveFrom`:
+
+1. the anchor the period has under the preceding versions, and
+2. the anchor the newer rule gives for the period.
+
+Otherwise the period keeps the preceding rule. A period the new rule cannot place (for example too few working days) counts as on or after `effectiveFrom` when the period is not earlier than the period that contains `effectiveFrom`. Consequences:
+
+- A newly calculated anchor after `effectiveFrom` does **not** retroactively pull an earlier period into the new rule. Example: `workingDaysBeforeMonthEnd(5)` → `dayOfMonth(28)` effective 24.11.2026. November keeps Mon 23.11. (old anchor before 24.11.), although the new rule would give 28.11.; December uses 28.12.
+- A new rule never moves a period to before its `effectiveFrom`. Example: → `dayOfMonth(5)` effective 10.11.2026. November keeps 23.11. (the new rule would give 05.11.); December uses 05.12.
+- Stored occurrences, recalculation after a calendar change (6.7), generation, projection and the preview all use this one rule, so a later calendar change never applies a schedule change to a period that the schedule change left alone.
+
+Effect on stored occurrences:
+
+- Closed or skipped occurrences, and occurrences whose period the change does not **reach** (D38, D40): untouched, including an active Keep. A change reaches a period when the new version takes over the period under D34, or when it replaces the version that governed the period. This is decided on the period's anchors under the current calendar, not on the stored date. An occurrence whose anchor under the preceding rule is before `effectiveFrom` is never reached by a takeover.
+- Generated, **not started** occurrences in a reached period: regenerated with the version that now applies (logged `generated`, `reason: "schedule-changed"`).
+- **Started** occurrences in a reached period: kept. An active Keep is released (6.7a). If the applicable rule now gives a different anchor, they get `scheduleDrift` and show "Schedule changed: new rule gives DD.MM.YYYY" with *Apply new date* (moves the occurrence, logged `moved` with `reason: "schedule-changed"`) and *Keep* (logged `drift-kept`). The suggestion lifecycle is the same as in 6.7 and 6.7a. A started occurrence whose period keeps the preceding rule is left as it is, including an active Keep.
+- A period the applicable rule cannot place keeps its stored occurrence and anchor; nothing is deleted, moved, skipped or closed automatically, and the engine reports the occurrence (6.4, D39).
 - The edit form shows a preview of the next three anchors before saving.
 
 ### 6.7 Changing the work calendar
 
 When the working week, public holidays or company closures change (working hours do not affect dates, see 6.1a):
 
-- Not-started generated occurrences are recalculated.
-- Started occurrences whose rule would now give a different anchor get `calendarDrift` set and show "Calendar changed: rule now gives DD.MM.YYYY". *Apply* moves the anchor (logged `calendar-drift-applied`), *Keep* clears the drift flag.
+- Not-started generated occurrences are recalculated (logged `generated`, `reason: "calendar-changed"`). A manually moved anchor stays moved; only its task due dates are recalculated. The same applies to an anchor whose period the rule can no longer place (D39): it stays until the rule can place the period again.
+- Started occurrences whose rule would now give a different anchor get `calendarDrift` set and show "Calendar changed: rule now gives DD.MM.YYYY". *Apply* moves the anchor (logged `calendar-drift-applied`), *Keep* clears the drift flag (logged `drift-kept`).
 - Closed and skipped occurrences are never recalculated.
+- A change to working hours only does not recalculate anything (6.1a).
+
+**Suggestion lifecycle (6.6 and 6.7 together).** The candidate is always calculated from the schedule version that applies to the period (6.6, D34) **and** the current work calendar.
+
+- An occurrence has **at most one** pending suggestion: `scheduleDrift` or `calendarDrift`, never both. Closed and skipped occurrences have none; a store that violates this fails validation.
+- Each schedule or calendar change reconciles the pending suggestion with the latest candidate:
+  - candidate equal to the current anchor, or to the rule date a manual move came from: no suggestion; a pending one is cleared (`drift-suggestion-cleared`, `no-longer-different`);
+  - the rule can no longer place the period: a pending one is cleared (`no-valid-candidate`); the anchor stays as it is (D39);
+  - candidate covered by an active Keep (calendar recalculation only, 6.7a): not suggested; a pending one is cleared (`kept-earlier`) and `drift-suppressed` is logged;
+  - candidate equal to the pending one: unchanged, nothing logged, whatever its source;
+  - any other candidate: the pending one is cleared (`superseded`) and the new one is set (`drift-suggested`). The source of the new suggestion is the change that produced it.
+- *Apply* always uses the stored suggestion, which is the latest candidate. Apply recalculates **unresolved tasks only** (move semantics, 6.5) and removes `originalAnchorAt`. *Keep* leaves the anchor and every task due date unchanged.
+- While a suggestion is pending, *Move*, *Skip* and *Close* are rejected with `drift-decision-required`. *Apply* or *Keep* comes first. Deciding on an occurrence without that kind of suggestion is rejected with `no-drift`.
+
+### 6.7a Kept suggestions (D35)
+
+*Keep* means: "I reviewed this candidate and keep the current anchor." The Hub remembers that decision so that unrelated calendar edits do not ask the same question again, but never at the cost of a new, deliberate schedule decision.
+
+| Situation | Result | Logged |
+|---|---|---|
+| Keep on candidate X | Suggestion cleared; anchor and due dates unchanged; the Keep becomes **active** | `drift-kept` |
+| Later **calendar** change, candidate is X again (e.g. an unrelated holiday edit) | Not suggested again; a pending suggestion for another date is withdrawn | `drift-suggestion-cleared` (`kept-earlier`) if one was pending, then `drift-suppressed` |
+| Later **calendar** change, candidate Y ≠ X | Y is suggested normally; the Keep stays active | `drift-suggested` |
+| **Schedule** change that reaches the occurrence (the new version takes over its period under D34, or the change replaced the version that governed it; D38, D40) | The Keep is released first; the candidate is then evaluated without suppression, even when it is X again | `drift-keep-released`, then the normal lifecycle (e.g. `drift-suggested` with `source: "schedule"`) |
+| Schedule change that does not reach the occurrence (the period keeps the preceding rule under D34 and its governing version was not replaced, whatever the stored date; D38, D40) | The occurrence and the Keep stay as they are | — |
+| *Apply* on any suggestion | The Keep ends | `calendar-drift-applied` or `moved` |
+| A newer Keep | Replaces the earlier one | `drift-kept` |
+
+- The active Keep is derived from the history (the latest `drift-kept` not followed by `drift-keep-released`, `calendar-drift-applied` or `moved` with `reason: "schedule-changed"`). There is no separate stored field.
+- A suppression is logged once per calendar change that produces it. Repeating an identical calendar does not count as a change and logs nothing.
+- A manual move does not end a Keep: the kept candidate was still rejected.
+- Rationale: a kept occurrence otherwise differs silently from its rule. Logging every suppression and releasing the Keep on schedule changes keeps that difference auditable.
 
 ### 6.8 Period keys and calendar weeks
 
@@ -926,7 +1001,7 @@ Each milestone is **one pull request** from its own branch off the latest `main`
 | **S** (this document) | `docs/OPERATIONS_SPEC.md`, README link | You approve the specification. |
 | **M0 · Identity and shell** | Tokens, fonts via `next/font`, top bar, exception strip, routes (`/`, `/calendar`, `/portfolio`, `/people`, `/playbooks`, `/o/[id]`, `/o/[id]/recovery`). The current activity, playbook and recovery views ported to the new shell. Calendar, Portfolio and People show honest "coming in M6/M7/M9" states. | All 51 current tests pass unchanged. Every existing feature works at its new URL. No left sidebar, cream, teal or Inter. Light and dark workspace, recovery always dark. Browser review by you. |
 | **M1 · Domain model v3 and store** | Types, reducer actions with history events, v3 storage, migration (11), `lib/format.ts`, message catalogue. | Migration tests (11.5) pass. Every reducer action has a test asserting its history event. `Task.resolvedAt` is set when a task becomes done or skipped and cleared on reopen (tested). The outcome function (6.5) treats a skipped essential task as not done (R14) and a skipped non-essential task as neutral (R15, R16) (tested). Format tests: `DD.MM.YYYY`, 24 h, KW. |
-| **M2 · Working time and schedule engine** | `working-days` and `working-hours` as separate modules. Working week, working hours, public holidays (with source and `verified`), company closures. All five rules with the 6.2a counting conventions, weekend shift, Europe/Vienna conversion, generation horizon, projection, activation, period keys. | Expected-date tests T1–T17 (6.2b) pass, including all four December closure scenarios. Working-hour tests T18–T21 pass. KW and DST tests (6.8) pass. 24.12. and 31.12. are not in the public-holiday seed. The `working-days` module does not import `working-hours`. Generation is idempotent. Pausing and end dates are respected. **The holiday seed stays `verified: false` until you have checked it against RIS.** |
+| **M2 · Working time and schedule engine** | `working-days` and `working-hours` as separate modules. Working week, working hours, public holidays (with source and `verified`), company closures. All five rules with the 6.2a counting conventions, weekend shift, Europe/Vienna conversion, generation horizon, projection, activation, period keys. | Expected-date tests T1–T17 (6.2b) pass, including all four December closure scenarios. Working-hour tests T18–T21 pass. KW and DST tests (6.8) pass. 24.12. and 31.12. are not in the public-holiday seed. The `working-days` module does not import `working-hours`. Generation is idempotent. Pausing and end dates are respected. **The holiday seed stays `verified: false` until you have checked it against RIS.** Schedule versions follow the effective-date rule (6.6, D34); the drift lifecycle and kept suggestions (6.7, 6.7a, D35, D36) are tested, including a Keep followed by an unrelated calendar change and by a deliberate schedule change. Schedule-change reach (D38, D40) and periods the rule cannot place (D39) are tested, including the engine's issue report. |
 | **M3 · Readiness and recovery on occurrences** | Engine anchored on `anchorAt`, offset units, per-playbook windows, working-minute budget, reason codes, new codes. | Training scenario behaves exactly as today (ported tests). Payroll occurrence enters Recovery 2 working days before cut-off, not early over a weekend or holiday. Changing working hours changes the budget but not readiness status (tested). Recovery groups include post-anchor tasks in "After the anchor". Post-anchor scenarios R1–R4, R8, R10 and R11 (7.1) pass on neutral fixtures: post-anchor essentials raise no `anchor-passed` risk, `deadline-passed` only after their own due time, each task sits in exactly one recovery group, and "Essentials covered" appears while post-anchor essentials are still open. A skipped essential task raises no readiness reason and shows the "Essential task skipped" notice instead of "Essentials covered" (7, item 4; 9.6). |
 | **M4 · Responsibility** | People, counterparties, owner/backup validation, effective responsible, next actor, unavailability, coverage, `owner-unavailable`. | Next actor correct for: plain, waiting, blocked, covered, all-prerequisites-open and nothing-open cases. Removing coverage restores assignments. Essential tasks cannot be unassigned; a `backup` reference without a backup is rejected (5.1). Independence guard tests I1–I11 (5.5) pass, including coverage, hand-over and reassignment, and both A.3 preparer comparisons (task 1 and task 5). No absence reason field exists. |
 | **M5 · Playbooks and "use" flows** | **Precondition met: final HR sign-off of Appendix A.2 and A.3 (v1.4) was granted by the HR owner on 04.11.2026 and is recorded in this spec (D33, D11, review status table, Appendix C #1).** M5 still follows M0–M4 in the sequence above and stops for review like every milestone. Author payroll and reporting playbooks as approved, Training Session v2, library, detail, one-off and recurring creation flows with anchor preview. | Implemented task lists match the approved Appendix A (v1.4) exactly (including A.3 task 1 due −1 WD 10:00, R12). A.2 task 7 carries `independence: { of: ["8"], selfCheckFallback: true }` and A.3 task 2 `independence: { of: ["1", "5"], selfCheckFallback: false }` (5.5). A.3 task 2 has no fallback (D32). A.3 task 5 depends on 2, 3 and 4; task 7 only on 5. Every A.2 and A.3 completion criterion maps to an essential task. Created operations generate correct occurrences. Recurring A.2/A.3 operations cannot be created without a backup. Optional tasks can be removed, essential cannot. |
