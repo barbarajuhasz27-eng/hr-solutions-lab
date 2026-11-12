@@ -106,6 +106,21 @@ describe("the five rules (§6.2)", () => {
     expect(anchorOf(schedule("annually", { kind: "monthAndDay", month: 12, day: 25 }, { weekendShift: "next-working-day" }), "2026")).toBe("2026-12-28 09:00");
   });
 
+  it("leap years and month ends with weekend shift", () => {
+    const shifted = (rule: ScheduleRule, weekendShift: Schedule["weekendShift"]) => schedule("monthly", rule, { weekendShift });
+    // 29 → Sun 28.02.2027 (clamped) → Fri 26.02.
+    expect(anchorOf(shifted({ kind: "dayOfMonth", day: 29 }, "previous-working-day"), "2027-02")).toBe("2027-02-26 09:00");
+    expect(anchorOf(shifted({ kind: "dayOfMonth", day: 31 }, "none"), "2028-02")).toBe("2028-02-29 09:00");
+    // 2027 is not a leap year: 29.02. → Sun 28.02. → next working day Mon 01.03.; the key stays 2027.
+    const annual = schedule("annually", { kind: "monthAndDay", month: 2, day: 29 }, { weekendShift: "next-working-day" });
+    expect(resolvePeriodAnchor(annual, parsePeriodKey("2027", "annually")!, CAL)).toMatchObject({ ok: true, periodKey: "2027", date: "2027-03-01", nominalDate: "2027-02-28" });
+    // Easter Monday 29.03.2027 is a holiday: the Monday anchor of 2027-W13 moves back to Fri 26.03.
+    expect(anchorOf(schedule("weekly", { kind: "weekday", weekday: 1 }, { weekendShift: "previous-working-day" }), "2027-W13")).toBe("2027-03-26 09:00");
+    // Fri 01.01.2027 (2026-W53) is a holiday: next working day Mon 04.01.2027; the key stays 2026-W53.
+    const yearEnd = resolvePeriodAnchor(schedule("weekly", { kind: "weekday", weekday: 5 }, { weekendShift: "next-working-day" }), parsePeriodKey("2026-W53", "weekly")!, CAL);
+    expect(yearEnd).toMatchObject({ ok: true, periodKey: "2026-W53", date: "2027-01-04" });
+  });
+
   it("anchorPeriodOffset moves the anchor into the next period but keeps the covered period key", () => {
     const s = schedule("quarterly", { kind: "monthAndDay", month: 1, day: 10 }, { anchorPeriodOffset: 1 });
     const result = resolvePeriodAnchor(s, parsePeriodKey("2026-Q4", "quarterly")!, CAL);
@@ -198,6 +213,54 @@ describe("schedule versions (§6.6)", () => {
     expect(anchorOf(changed, "2026-11")).toBe("2026-11-23 12:00");
     expect(anchorOf(changed, "2026-12")).toBe("2026-12-23 10:00"); // L 30.12., back 3: 29., 28., 23.
     expect(anchorOf(changed, "2027-01")).toBe("2027-01-26 10:00");
+  });
+
+  it("effective-date boundary across many periods: the new rule takes over only where both anchors are on or after effectiveFrom", () => {
+    const rules: ScheduleRule[] = [
+      { kind: "dayOfMonth", day: 5 }, { kind: "dayOfMonth", day: 28 }, { kind: "nthWorkingDay", n: 3 }, { kind: "workingDaysBeforeMonthEnd", n: 1 },
+    ];
+    const months = ["2026-09", "2026-10", "2026-11", "2026-12", "2027-01", "2027-02", "2027-03"];
+    const dateOf = (s: Schedule, key: string) => {
+      const result = resolvePeriodAnchor(s, parsePeriodKey(key, "monthly")!, CAL);
+      return result.ok ? result.date : null;
+    };
+    let compared = 0;
+    for (const rule of rules) {
+      for (const effectiveFrom of ["2026-10-15", "2026-11-24", "2026-12-04", "2027-01-31"]) {
+        const changedSchedule = scheduleWithChange(base, { rule }, effectiveFrom);
+        const newOnly = monthlySchedule({ rule });
+        for (const key of months) {
+          const [before, candidate, actual] = [dateOf(base, key), dateOf(newOnly, key), dateOf(changedSchedule, key)];
+          const takesOver = before !== null && candidate !== null && before >= effectiveFrom && candidate >= effectiveFrom;
+          expect(actual, `${JSON.stringify(rule)} from ${effectiveFrom}, ${key}`).toBe(takesOver ? candidate : before);
+          // No period ever moves from before effectiveFrom to after it, or back before it.
+          if (before !== null && before < effectiveFrom) expect(actual).toBe(before);
+          compared += 1;
+        }
+      }
+    }
+    expect(compared).toBe(rules.length * 4 * months.length);
+  });
+
+  it("a period whose anchor so far is before effectiveFrom keeps the old rule, even when the new rule's date is after it", () => {
+    // Old rule: Mon 23.11. (before 24.11.). New rule dayOfMonth(28): Sat 28.11. (on or after 24.11.).
+    const later = scheduleWithChange(base, { rule: { kind: "dayOfMonth", day: 28 } }, "2026-11-24");
+    expect(anchorOf(later, "2026-11")).toBe("2026-11-23 12:00");
+    expect(anchorOf(later, "2026-12")).toBe("2026-12-28 12:00");
+  });
+
+  it("a new rule that would put a period before its effectiveFrom does not take over that period", () => {
+    // Old rule: Mon 23.11. (on or after 10.11.). New rule dayOfMonth(5): Thu 05.11. (before 10.11.).
+    const earlier = scheduleWithChange(base, { rule: { kind: "dayOfMonth", day: 5 } }, "2026-11-10");
+    expect(anchorOf(earlier, "2026-11")).toBe("2026-11-23 12:00");
+    expect(anchorOf(earlier, "2026-12")).toBe("2026-12-05 12:00");
+  });
+
+  it("three versions apply in order", () => {
+    const third = scheduleWithChange(changed, { rule: { kind: "nthWorkingDay", n: 2 } }, "2027-02-01");
+    expect(["2026-11", "2026-12", "2027-01", "2027-02", "2027-03"].map((key) => anchorOf(third, key))).toEqual([
+      "2026-11-23 12:00", "2026-12-23 10:00", "2027-01-26 10:00", "2027-02-02 10:00", "2027-03-02 10:00",
+    ]);
   });
 
   it("a later change on the same effectiveFrom replaces that version; the frequency stays", () => {

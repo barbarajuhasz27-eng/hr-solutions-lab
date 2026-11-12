@@ -109,6 +109,28 @@ describe("§6.6 schedule change", () => {
     expect(local(get(store, "op-cutoff:2027-03").anchorAt)).toBe("2027-03-25 12:00"); // L 31.03., back 30., 26., 25. (29.03. Easter Monday)
   });
 
+  it("a later calendar change does not apply the schedule change to periods it left untouched", () => {
+    // dayOfMonth(28) from 24.11.: November (23.11., started) and January (22.01., not started) have anchors
+    // before their own effectiveFrom and stay; the new rule would give 28.11. and 28.01.
+    const novChange: HubAction = { type: "updateSchedule", operationId: "op-cutoff", change: { rule: { kind: "dayOfMonth", day: 28 } }, effectiveFrom: "2026-11-24" };
+    const janChange: HubAction = { type: "updateSchedule", operationId: "op-cutoff", change: { rule: { kind: "dayOfMonth", day: 28 } }, effectiveFrom: "2027-01-25" };
+    const unrelated: HubAction = { type: "updateCalendar", change: { companyClosures: [{ date: "2026-12-24", name: "Demo company closure" }, { date: "2026-12-31", name: "Demo company closure" }, { date: "2027-03-15", name: "Closure" }] } };
+
+    const nov = run(base(), novChange);
+    expect(get(nov, NOV).scheduleDrift).toBeUndefined();
+    const novLater = run(nov, unrelated);
+    expect(get(novLater, NOV)).toBe(get(nov, NOV));
+    expect(get(novLater, NOV).calendarDrift).toBeUndefined();
+
+    const before = base();
+    const jan = run(before, janChange);
+    expect(get(jan, JAN)).toBe(get(before, JAN));
+    expect(local(get(jan, JAN).anchorAt)).toBe("2027-01-22 12:00");
+    const janLater = run(jan, unrelated);
+    expect(get(janLater, JAN)).toBe(get(jan, JAN));
+    expect(findInvariantViolations(janLater)).toEqual([]);
+  });
+
   it("rejects invalid changes and one-off operations", () => {
     expect(() => run(base(), { type: "updateSchedule", operationId: "op-cutoff", change: { interval: 0 }, effectiveFrom: "2026-12-01" })).toThrow(DomainError);
     expect(() => run(base(), { type: "updateSchedule", operationId: RESCUE_OPERATION_ID, change: { time: "10:00" }, effectiveFrom: "2026-12-01" })).toThrow(/not-recurring/);

@@ -28,15 +28,15 @@ describe("§6.2b reference results T18–T21", () => {
   });
 
   /*
-   * T19 in §6.2b is not consistent with itself: it configures 07:00–12:00 and 13:00–15:30 but explains the
-   * result as "Monday contributes 08:00–12:00", 0 + 240 = 240. With a 07:00 start, Monday 00:00–12:00
-   * overlaps 07:00–12:00, which is 300 minutes. Both readings are tested; the spec row needs a decision.
+   * T19 (§6.2b, resolved by D37): with 07:00–12:00 and 13:00–15:30, Friday 16:00 is outside hours and Monday
+   * contributes 07:00–12:00, so the result is 300. The earlier explanation "240" assumed a Monday start at
+   * 08:00; that separate configuration (08:00–12:00, 13:00–15:30) gives 240 and is tested on its own.
    */
-  it("T19 as configured in the spec row (07:00–12:00, 13:00–15:30): Friday 16:00 is outside hours → 0 + 300 = 300", () => {
+  it("T19 (D37): 07:00–12:00, 13:00–15:30 → Friday 16:00 is outside hours → 0 + 300 = 300", () => {
     expect(workingMinutesBetween(hours(DEMO, [["07:00", "12:00"], ["13:00", "15:30"]]), from, to)).toBe(300);
   });
 
-  it("T19 as reasoned in the spec row (Monday 08:00–12:00, afternoon ends 15:30): 0 + 240 = 240", () => {
+  it("T19 with an 08:00 start instead (08:00–12:00, 13:00–15:30), the configuration D37 separates out: 0 + 240 = 240", () => {
     expect(workingMinutesBetween(hours(DEMO, [["08:00", "12:00"], ["13:00", "15:30"]]), from, to)).toBe(240);
   });
 

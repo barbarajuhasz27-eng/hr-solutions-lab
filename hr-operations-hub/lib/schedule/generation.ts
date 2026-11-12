@@ -11,15 +11,17 @@
  * - Activation: `scheduled` → `active` at the earlier of `anchor − leadTime` and the first task due date,
  *   with exactly one `activated` event.
  * - Projection: occurrences beyond what is stored are computed on demand, never stored, and have no tasks.
+ * - Issues: periods the rule cannot place are flagged, not generated and not projected (§6.2). An open stored
+ *   occurrence whose period the rule can no longer place is kept as it is and reported with its id (D39).
  *
  * Pure: `now` and the actor are passed in.
  */
 import { addCalendarDays, compareIsoDates, localDateOf } from "../calendar/dates";
 import { addPeriods, periodOfDate, type Period, type RuleDateIssue } from "../calendar/working-days";
 import { DomainError } from "../domain/errors";
-import { activateIfDue, findPlaybook, instantiateOccurrence } from "../domain/occurrence";
+import { activateIfDue, findPlaybook, instantiateOccurrence, isClosed } from "../domain/occurrence";
 import type { ISODate, ISODateTime, Occurrence, Operation, Schedule, StoreV3 } from "../domain/types";
-import { resolvePeriodAnchor } from "./rules";
+import { resolvePeriodAnchor, resolvePeriodKeyAnchor } from "./rules";
 
 export const WEEKLY_HORIZON_DAYS = 90;
 /** Periods generated after the current one, by frequency (weekly uses days instead). */
@@ -28,8 +30,13 @@ export const PERIODS_AHEAD: Record<Exclude<Schedule["frequency"], "weekly">, num
 export interface GenerationIssue {
   operationId: string;
   periodKey: string;
-  /** Rule issues mean the occurrence is flagged and not generated (§6.2). */
-  issue: RuleDateIssue | "playbook-not-found" | "backup-required";
+  /**
+   * Rule issues mean the occurrence is flagged and not generated (§6.2). `interval-skip` is reported only for a
+   * stored occurrence whose period a schedule change took off the interval (D39).
+   */
+  issue: RuleDateIssue | "interval-skip" | "playbook-not-found" | "backup-required";
+  /** The open, stored occurrence of the period: kept with its anchor although the rule cannot place it (D39). */
+  occurrenceId?: string;
 }
 
 export interface AdvanceResult {
@@ -76,11 +83,19 @@ export function generateForOperation(
   const occurrences: Occurrence[] = [];
   const issues: GenerationIssue[] = [];
   const playbook = findPlaybook(store, operation.playbookId, operation.playbookVersion);
+  // Open stored occurrences by period key: their periods are reported when the rule cannot place them (D39).
+  const open = new Map(store.occurrences.filter((occurrence) => occurrence.operationId === operation.id && !isClosed(occurrence)).map((occurrence) => [occurrence.periodKey, occurrence.id] as const));
+  const reported = new Set<string>();
+  const report = (periodKey: string, issue: GenerationIssue["issue"]) => {
+    const occurrenceId = open.get(periodKey);
+    issues.push({ operationId: operation.id, periodKey, issue, ...(occurrenceId ? { occurrenceId } : {}) });
+    reported.add(periodKey);
+  };
 
   for (const covered of horizonPeriods(schedule, today)) {
     const anchor = resolvePeriodAnchor(schedule, covered, store.calendar);
     if (!anchor.ok) {
-      if (isRuleIssue(anchor.issue)) issues.push({ operationId: operation.id, periodKey: anchor.periodKey, issue: anchor.issue });
+      if (isRuleIssue(anchor.issue)) report(anchor.periodKey, anchor.issue);
       continue;
     }
     if (schedule.frequency === "weekly" && compareIsoDates(anchor.date, weeklyLimit) > 0) continue;
@@ -108,6 +123,15 @@ export function generateForOperation(
       }
       throw error;
     }
+  }
+
+  // D39: open stored occurrences, also outside the horizon (e.g. carried over), whose period the rule can no
+  // longer place stay as they are and are reported. Periods before `startDate` or after `endDate` are not: they
+  // follow the pause and end-date rule of §6.4 (occurrences remain and can be skipped).
+  for (const [periodKey] of open) {
+    if (reported.has(periodKey)) continue;
+    const anchor = resolvePeriodKeyAnchor(schedule, periodKey, store.calendar);
+    if (anchor && !anchor.ok && (isRuleIssue(anchor.issue) || anchor.issue === "interval-skip")) report(periodKey, anchor.issue);
   }
   return { occurrences, issues };
 }

@@ -1,7 +1,7 @@
 # HR Operations Hub
 ### HR Operations Readiness & Playbooks
 
-**Project status:** In development · M0 identity and shell, M1 domain model v3 and store, and M2 working time and schedule engine (working days, working hours, recurrence, generation) implemented; local checks pass (454 tests, typecheck, lint and production build)  
+**Project status:** In development · M0 identity and shell, M1 domain model v3 and store, and M2 working time and schedule engine (working days, working hours, recurrence, generation, schedule and calendar changes with drift suggestions) implemented; local checks pass (494 tests in 21 files, also under UTC and America/Los_Angeles; typecheck, lint and production build)  
 **Target user:** HR Generalists and lean HR teams  
 **Domain:** HR Operations · Operational Readiness · Workflow Coordination  
 **Portfolio:** HR Solutions Lab
@@ -53,7 +53,7 @@ The prototype does not book rooms, send real messages or configure IT. It helps 
 - [Process model](./docs/PROCESS_MODEL.md)
 - [Data model and privacy boundaries](./docs/DATA_AND_PRIVACY.md)
 - [Build brief for Claude / Cursor](./CLAUDE_BUILD_PROMPT.md)
-- [Operations Management specification (v1.4, Appendix A.2 and A.3 approved by the HR owner on 04.11.2026)](./docs/OPERATIONS_SPEC.md)
+- [Operations Management specification (v1.6; Appendix A.2 and A.3 approved by the HR owner on 04.11.2026)](./docs/OPERATIONS_SPEC.md)
 
 ## Technology direction
 

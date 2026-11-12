@@ -247,6 +247,10 @@ export const HISTORY_EVENT_KINDS = [
   // M2: a drift suggestion was created, or withdrawn (superseded by a newer candidate or no longer different).
   "drift-suggested",
   "drift-suggestion-cleared",
+  // M2: a calendar recalculation gave a candidate the user had already kept; it was not suggested again (§6.7a).
+  "drift-suppressed",
+  // M2: a schedule change reached the occurrence, so an earlier Keep no longer suppresses candidates (§6.7a).
+  "drift-keep-released",
 ] as const;
 export type HistoryEventKind = (typeof HISTORY_EVENT_KINDS)[number];
 
@@ -276,9 +280,9 @@ export interface Occurrence {
   /** The rule now yields a different date after a work-calendar change (§6.7). */
   calendarDrift?: ISODateTime;
   /**
-   * The new schedule version yields a different date for this started occurrence (§6.6: "Schedule changed:
-   * new rule gives DD.MM.YYYY"). Not in the §4.2 listing; added in M2 so the suggestion can be stored,
-   * applied or kept like `calendarDrift`.
+   * The schedule version that applies to this started occurrence's period yields a different date (§6.6:
+   * "Schedule changed: new rule gives DD.MM.YYYY"). Listed in §4.2 since spec v1.5 (D36): at most one of
+   * `calendarDrift` and `scheduleDrift` is set, and closed occurrences have neither.
    */
   scheduleDrift?: ISODateTime;
   status: OccurrenceStatus;

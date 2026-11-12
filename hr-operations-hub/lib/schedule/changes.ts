@@ -11,9 +11,14 @@
  * suggestion is logged (`drift-suggested`, `drift-suggestion-cleared`); recalculating to the same candidate
  * logs nothing. Move, close and skip are rejected while a suggestion is pending (reducer).
  *
+ * Keep (§6.7a): a kept candidate is not suggested again by later calendar recalculations, and each such
+ * suppression is logged (`drift-suppressed`). A schedule change that reaches the occurrence's period under
+ * D34 releases the Keep (`drift-keep-released`) and is always evaluated afresh (D38); one that leaves the
+ * period on the preceding rule leaves the occurrence and its Keep alone.
+ *
  * Pure: every function returns a new store and throws a `DomainError` for an invalid change.
  */
-import { isIsoDate, localDateOf } from "../calendar/dates";
+import { isIsoDate } from "../calendar/dates";
 import { affectsWorkingDays, calendarProblems } from "../calendar/work-calendar";
 import { DomainError } from "../domain/errors";
 import { findPlaybook, historyEvent, instantiateOccurrence, isClosed, isNotStarted, isTaskResolved, resolveDueAt } from "../domain/occurrence";
@@ -30,7 +35,7 @@ import type {
   StoreV3,
   WorkCalendar,
 } from "../domain/types";
-import { resolvePeriodKeyAnchor, scheduleProblems, scheduleVersions, type PeriodAnchor } from "./rules";
+import { applicableVersion, resolvePeriodKeyAnchor, scheduleProblems, scheduleVersions, type PeriodAnchor } from "./rules";
 
 export interface ChangeContext {
   now: ISODateTime;
@@ -56,43 +61,75 @@ export function pendingDrift(occurrence: Occurrence): { kind: DriftKind; suggest
   return undefined;
 }
 
+/** A Keep decision that still suppresses its candidate (§6.7a). */
+export interface ActiveKeep {
+  source: DriftKind;
+  suggested: ISODateTime;
+  keptAt: ISODateTime;
+}
+
 /**
- * The date of the latest drift decision if it was Keep. A candidate the user already kept is not suggested
- * again; an Apply decision after it ends that.
+ * The latest Keep decision while it still applies (§6.7a). It ends with an Apply (`calendar-drift-applied`, or
+ * `moved` for a schedule change) and with a schedule change that reaches the occurrence's period
+ * (`drift-keep-released`, D38).
  */
-function keptSuggestion(occurrence: Occurrence): ISODateTime | undefined {
+export function activeKeep(occurrence: Pick<Occurrence, "history">): ActiveKeep | undefined {
   for (let index = occurrence.history.length - 1; index >= 0; index -= 1) {
     const event = occurrence.history[index];
-    if (event.kind === "drift-kept") return String(event.detail.suggested);
-    if (event.kind === "calendar-drift-applied" || (event.kind === "moved" && event.detail.reason === "schedule-changed")) return undefined;
+    if (event.kind === "drift-kept") {
+      return { source: event.detail.source === "schedule" ? "schedule" : "calendar", suggested: String(event.detail.suggested), keptAt: event.at };
+    }
+    if (event.kind === "calendar-drift-applied" || event.kind === "drift-keep-released" || (event.kind === "moved" && event.detail.reason === "schedule-changed")) return undefined;
   }
   return undefined;
 }
 
 /**
- * Reconciles the pending suggestion of a started occurrence with the latest candidate (§6.6, §6.7).
+ * A schedule change that reaches a started occurrence's period (D34, D38) is a new, deliberate decision: an
+ * earlier Keep no longer suppresses candidates. The release is logged once (`drift-keep-released`); nothing is
+ * logged without a Keep. Callers check that the change reaches the period first.
+ */
+function releaseKeep(occurrence: Occurrence, ctx: ChangeContext): Occurrence {
+  const keep = activeKeep(occurrence);
+  if (!keep) return occurrence;
+  const detail: HistoryDetail = { source: keep.source, suggested: keep.suggested, keptAt: keep.keptAt, reason: "schedule-changed" };
+  return { ...occurrence, history: [...occurrence.history, historyEvent(occurrence, "drift-keep-released", ctx.now, ctx.actorId, detail)] };
+}
+
+/**
+ * Reconciles the pending suggestion of a started occurrence with the latest candidate (§6.6, §6.7, §6.7a).
  * - Candidate equals the current anchor, or the rule date a manual move came from: no suggestion.
- * - Candidate already kept by the user: no suggestion.
+ * - Calendar recalculation whose candidate equals an active Keep: not suggested again. A pending suggestion
+ *   is withdrawn (`drift-suggestion-cleared`, reason `kept-earlier`) and the suppression is logged
+ *   (`drift-suppressed`). Schedule changes are never suppressed: they release the Keep first.
  * - Same candidate as the pending one: unchanged, nothing logged (whatever its source).
  * - Otherwise the pending suggestion is cleared (logged with its reason) and the new one set (logged).
  */
 function reconcileDrift(occurrence: Occurrence, candidate: PeriodAnchor | null, source: DriftKind, ctx: ChangeContext): Occurrence {
   const pending = pendingDrift(occurrence);
+  const keep = source === "calendar" ? activeKeep(occurrence) : undefined;
   let target: ISODateTime | undefined;
+  let suppressed: ISODateTime | undefined;
   let reason: DriftClearReason;
   if (!candidate?.ok) reason = "no-valid-candidate";
   else if (candidate.anchorAt === occurrence.anchorAt || candidate.anchorAt === occurrence.originalAnchorAt) reason = "no-longer-different";
-  else if (candidate.anchorAt === keptSuggestion(occurrence)) reason = "kept-earlier";
-  else {
+  else if (keep && candidate.anchorAt === keep.suggested) {
+    reason = "kept-earlier";
+    suppressed = candidate.anchorAt;
+  } else {
     target = candidate.anchorAt;
     reason = "superseded";
   }
-  if (target === pending?.suggested) return occurrence;
+  if (!suppressed && target === pending?.suggested) return occurrence;
 
   let next = occurrence;
-  if (pending) {
+  if (pending && target !== pending.suggested) {
     const cleared = without(next, driftField(pending.kind));
     next = { ...cleared, history: [...next.history, historyEvent(next, "drift-suggestion-cleared", ctx.now, ctx.actorId, { source: pending.kind, suggested: pending.suggested, anchorAt: occurrence.anchorAt, reason })] };
+  }
+  if (suppressed && keep) {
+    const detail: HistoryDetail = { source, suggested: suppressed, anchorAt: occurrence.anchorAt, keptAt: keep.keptAt, keptSource: keep.source };
+    next = { ...next, history: [...next.history, historyEvent(next, "drift-suppressed", ctx.now, ctx.actorId, detail)] };
   }
   if (target) {
     next = { ...next, [driftField(source)]: target, history: [...next.history, historyEvent(next, "drift-suggested", ctx.now, ctx.actorId, { source, anchorAt: occurrence.anchorAt, suggested: target })] };
@@ -104,11 +141,6 @@ function without<T extends object, K extends keyof T>(value: T, ...keys: K[]): O
   const copy = { ...value };
   for (const key of keys) delete copy[key];
   return copy;
-}
-
-/** The rule date an occurrence was generated for: before a manual move, its original anchor. */
-function ruleAnchorOf(occurrence: Occurrence): ISODateTime {
-  return occurrence.originalAnchorAt ?? occurrence.anchorAt;
 }
 
 /**
@@ -169,32 +201,53 @@ export function scheduleWithChange(schedule: Schedule, change: ScheduleChange, e
 }
 
 /**
+ * Whether a schedule change reaches a period (D34, D38, D40): the new version takes over the period (both the
+ * anchor under the preceding versions and the new rule's anchor are on or after `effectiveFrom`), or the
+ * change replaced the version that governed the period, so another version governs it now. Both are decided
+ * on the anchors under the current calendar, never on the stored date: a stored date on or after
+ * `effectiveFrom` does not mean the period is reached, and one before it does not mean it is not.
+ */
+function reachesPeriod(before: Schedule, after: Schedule, effectiveFrom: ISODate, key: string, calendar: WorkCalendar): boolean {
+  const governing = applicableVersion(after, key, calendar);
+  if (!governing) return false;
+  return governing.effectiveFrom === effectiveFrom || governing.effectiveFrom !== applicableVersion(before, key, calendar)?.effectiveFrom;
+}
+
+/**
  * Applies a schedule change (§6.6):
- * - occurrences whose rule date is before `effectiveFrom`, and closed or skipped ones: untouched;
- * - not-started occurrences on or after `effectiveFrom`: regenerated with the new rule;
- * - started ones on or after `effectiveFrom`: kept; their suggestion is reconciled with the new candidate.
+ * - closed and skipped occurrences, and occurrences whose period the change does not reach (D34, D38, D40):
+ *   untouched, an active Keep included;
+ * - reached, not-started occurrences: regenerated with the version that now applies (or kept as they are
+ *   when it cannot place the period, D39);
+ * - reached, started occurrences: kept; an active Keep is released and the suggestion is reconciled with the
+ *   new candidate.
  * Later periods are generated with the new rule by the next engine step.
  */
 export function applyScheduleChange(store: StoreV3, operationId: string, change: ScheduleChange, effectiveFrom: ISODate, ctx: ChangeContext): { store: StoreV3; touched: string[] } {
   const operation = store.operations.find((item) => item.id === operationId);
   if (!operation) throw new DomainError("operation-not-found", operationId);
   if (!operation.schedule) throw new DomainError("not-recurring", operationId);
-  const schedule = scheduleWithChange(operation.schedule, change, effectiveFrom);
+  const previous = operation.schedule;
+  const schedule = scheduleWithChange(previous, change, effectiveFrom);
   const updated: Operation = { ...operation, schedule };
   const playbook = findPlaybook(store, operation.playbookId, operation.playbookVersion);
   const touched: string[] = [];
 
   const occurrences = store.occurrences.map((occurrence) => {
     if (occurrence.operationId !== operationId || isClosed(occurrence)) return occurrence;
-    if (localDateOf(ruleAnchorOf(occurrence)) < effectiveFrom) return occurrence;
+    // A change that does not reach the period (D34, D38, D40) leaves the occurrence, and an active Keep, as they
+    // are. Reach is decided on the period's anchors under the current calendar, never on the stored date alone.
+    if (!reachesPeriod(previous, schedule, effectiveFrom, occurrence.periodKey, store.calendar)) return occurrence;
     const anchor = resolvePeriodKeyAnchor(schedule, occurrence.periodKey, store.calendar);
     if (isNotStarted(occurrence)) {
-      // A period that the new rule cannot place (out of range, off the interval) is left as it is.
+      // A period the applicable rule cannot place (rule issue, off the interval) keeps its occurrence as it
+      // is: never deleted, moved or closed automatically (D39). The engine reports it as an issue.
       if (!anchor?.ok || !playbook || anchor.anchorAt === occurrence.anchorAt) return occurrence;
       touched.push(occurrence.id);
       return regenerate(occurrence, updated, playbook, anchor.anchorAt, store.calendar, ctx, "schedule-changed");
     }
-    const next = reconcileDrift(occurrence, anchor, "schedule", ctx);
+    // A deliberate schedule change that reaches the period is never suppressed by an earlier Keep (§6.7a).
+    const next = reconcileDrift(releaseKeep(occurrence, ctx), anchor, "schedule", ctx);
     if (next !== occurrence) touched.push(occurrence.id);
     return next;
   });

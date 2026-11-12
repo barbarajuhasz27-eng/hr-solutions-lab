@@ -46,9 +46,11 @@ describe("catalogue keys", () => {
   });
 
   it("has a message for every generation issue and the calendar warnings of §6.1", () => {
-    for (const issue of ["nth-working-day-out-of-range", "working-days-before-month-end-out-of-range", "rule-frequency-mismatch", "no-working-day", "playbook-not-found", "backup-required"]) {
+    for (const issue of ["nth-working-day-out-of-range", "working-days-before-month-end-out-of-range", "rule-frequency-mismatch", "no-working-day", "playbook-not-found", "backup-required", "interval-skip"]) {
       expect(isMessageKey(`generation.${issue}`)).toBe(true);
     }
+    // D39: a kept occurrence is never described as "not generated".
+    expect(message("generation.occurrence-kept")).toBe("The occurrence for this period keeps its current date until the rule can place it again. Move or skip it if needed.");
     expect(message("calendar.unverified-holidays", { years: "2026–2027" })).toBe(
       "Public holidays for 2026–2027 were entered manually and have not been checked against the official source. Deadlines that depend on them may be wrong.",
     );

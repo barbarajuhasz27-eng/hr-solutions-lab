@@ -45,6 +45,8 @@ export const EN = {
   "history.moved.schedule": "Schedule change applied: anchor moved from {from} to {to}.",
   "history.drift-suggested": "{source} changed: the rule now gives {suggested} instead of {anchor}. Apply or keep the current date.",
   "history.drift-suggestion-cleared": "{source} suggestion for {suggested} withdrawn: {reason}.",
+  "history.drift-suppressed": "{source} changed: the rule gives {suggested} again, which was reviewed and kept on {keptAt}. Not suggested again.",
+  "history.drift-keep-released": "Schedule changed: the earlier decision to keep the current date instead of {suggested} no longer applies.",
 
   // Schedule and calendar (§6.1, §6.6, §6.7). Rendered by the M6/M7 screens.
   "schedule.drift": "Schedule changed: new rule gives {date}",
@@ -68,6 +70,9 @@ export const EN = {
   "generation.no-working-day": "The work calendar has no working day for this period.",
   "generation.playbook-not-found": "The operation's playbook version is missing.",
   "generation.backup-required": "The playbook assigns essential tasks to the backup, but the operation has none.",
+  "generation.interval-skip": "After the schedule change, this period is no longer on the schedule's interval.",
+  // D39: shown with a rule issue when an open occurrence already exists for the period.
+  "generation.occurrence-kept": "The occurrence for this period keeps its current date until the rule can place it again. Move or skip it if needed.",
 
   // Close-out (§6.5).
   "outcome.completed": "Completed",
@@ -207,6 +212,10 @@ export function describeHistoryEvent(event: HistoryEvent, context: HistoryContex
       const reason = `drift.cleared.${str(d.reason)}`;
       return message(key, { source: driftSource(d.source), suggested: context.formatInstant(str(d.suggested)), reason: isMessageKey(reason) ? EN[reason] : str(d.reason) });
     }
+    case "history.drift-suppressed":
+      return message(key, { source: driftSource(d.source), suggested: context.formatInstant(str(d.suggested)), keptAt: context.formatInstant(str(d.keptAt)) });
+    case "history.drift-keep-released":
+      return message(key, { suggested: context.formatInstant(str(d.suggested)) });
     case "history.closed":
       return message(key, { outcome: isMessageKey(`outcome.${str(d.outcome)}`) ? EN[`outcome.${str(d.outcome)}` as MessageKey] : str(d.outcome) });
     case "history.migrated":

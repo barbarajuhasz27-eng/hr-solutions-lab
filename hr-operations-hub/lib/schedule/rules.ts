@@ -144,29 +144,55 @@ function versionAnchor(calendar: WorkingDayCalendar, version: ScheduleVersion, c
 }
 
 /**
- * The anchor of a covered period (§6.2), with schedule versions (§6.6): the newest version whose own anchor
- * for the period is on or after its `effectiveFrom` applies; earlier periods keep the older rule. The
- * period must be on the interval, and the anchor date within `startDate`…`endDate` (§6.4).
+ * True when an anchor is on or after a version's `effectiveFrom`. A period the rule cannot place (e.g. too
+ * few working days) counts as on or after it when the period is not earlier than `effectiveFrom`'s period.
+ */
+function onOrAfter(anchor: PeriodAnchor, effectiveFrom: ISODate, covered: Period): boolean {
+  if (anchor.ok) return compareIsoDates(anchor.date, effectiveFrom) >= 0;
+  return periodKey(periodOfDate(covered.frequency, effectiveFrom)) <= periodKey(covered);
+}
+
+/**
+ * The version that applies to a covered period (§6.6, D34), with its anchor before start/end/interval checks.
+ * Versions are applied oldest first: a newer version takes over a period only when both the anchor the period
+ * had so far and the newer rule's own anchor are on or after its `effectiveFrom`.
+ */
+function applicableVersionAnchor(schedule: Schedule, covered: Period, calendar: WorkingDayCalendar): { version: ScheduleVersion; anchor: PeriodAnchor } {
+  const versions = scheduleVersions(schedule);
+  let version = versions[0];
+  let anchor = versionAnchor(calendar, version, covered);
+  for (const newer of versions.slice(1)) {
+    const candidate = versionAnchor(calendar, newer, covered);
+    if (onOrAfter(anchor, newer.effectiveFrom, covered) && onOrAfter(candidate, newer.effectiveFrom, covered)) {
+      version = newer;
+      anchor = candidate;
+    }
+  }
+  return { version, anchor };
+}
+
+/**
+ * The schedule version that applies to a stored occurrence's period under D34, also when that version cannot
+ * place the period. `null` for a period key that does not match the schedule's frequency.
+ */
+export function applicableVersion(schedule: Schedule, key: string, calendar: WorkingDayCalendar): ScheduleVersion | null {
+  const covered = parsePeriodKey(key, schedule.frequency);
+  return covered ? applicableVersionAnchor(schedule, covered, calendar).version : null;
+}
+
+/**
+ * The anchor of a covered period (§6.2), with schedule versions (§6.6, D34, see `applicableVersionAnchor`).
+ *
+ * - Stored and recalculated anchors follow this one rule (D34, D40), so a later calendar change never applies
+ *   a schedule change to a period that the schedule change itself left alone.
+ * - A newer rule that would put a period before its own `effectiveFrom` does not take over that period; it
+ *   keeps the older rule instead of moving back in time.
+ *
+ * The period must be on the interval, and the anchor date within `startDate`…`endDate` (§6.4).
  */
 export function resolvePeriodAnchor(schedule: Schedule, covered: Period, calendar: WorkingDayCalendar): PeriodAnchor {
   const key = periodKey(covered);
-  const versions = scheduleVersions(schedule);
-  let chosen: PeriodAnchor | null = null;
-  for (let index = versions.length - 1; index >= 0; index -= 1) {
-    const candidate = versionAnchor(calendar, versions[index], covered);
-    if (index === 0 || (candidate.ok && compareIsoDates(candidate.date, versions[index].effectiveFrom) >= 0)) {
-      chosen = candidate;
-      break;
-    }
-    // An invalid month under a newer rule (e.g. too few working days) still belongs to that rule when the
-    // period itself starts on or after its effectiveFrom.
-    if (!candidate.ok && periodKey(periodOfDate(covered.frequency, versions[index].effectiveFrom)) <= key) {
-      chosen = candidate;
-      break;
-    }
-  }
-  const anchor = chosen!;
-  const version = anchor.ok ? anchor.version : versions[versions.length - 1];
+  const { version, anchor } = applicableVersionAnchor(schedule, covered, calendar);
   const offset = periodOrdinal(covered) - periodOrdinal(firstCoveredPeriod(schedule));
   if (offset < 0) return { ok: false, periodKey: key, issue: "before-start" };
   if (offset % version.interval !== 0) return { ok: false, periodKey: key, issue: "interval-skip" };
